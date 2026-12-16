@@ -1,0 +1,69 @@
+# Secrets are read from the environment variables named here.
+
+[settings]
+timeout = 30
+deadline = 60
+retries = 1
+breaker_failures = 5
+breaker_seconds = 30
+cache_seconds = 300
+database = "usage.db"
+
+[providers.groq]
+base_url = "https://api.groq.com/openai/v1"
+api_key_env = "GROQ_API_KEY"
+
+[providers.ollama]
+base_url = "http://127.0.0.1:11434/v1"
+base_url_env = "OLLAMA_BASE_URL"
+
+# USD per million tokens. Groq prices were checked on 2026-11-09. Check them again before relying on budgets.
+[targets.gpt-oss-20b]
+provider = "groq"
+model = "openai/gpt-oss-20b"
+input_price = 0.075
+output_price = 0.30
+
+[targets.gpt-oss-120b]
+provider = "groq"
+model = "openai/gpt-oss-120b"
+input_price = 0.15
+output_price = 0.60
+
+[targets.qwen-3b]
+provider = "ollama"
+model = "qwen2.5:3b"
+input_price = 0
+output_price = 0
+
+[targets.qwen-7b]
+provider = "ollama"
+model = "qwen2.5:7b"
+input_price = 0
+output_price = 0
+
+# Clients use a route name as "model". Targets are tried in order.
+[routes.fast]
+targets = ["gpt-oss-20b", "gpt-oss-120b", "qwen-3b"]
+
+[routes.best]
+targets = ["gpt-oss-120b", "qwen-7b"]
+
+[routes.local-small]
+targets = ["qwen-3b"]
+
+[routes.local-large]
+targets = ["qwen-7b"]
+
+# Keeps the first model's answer only if it is confident enough. Needs a provider that returns logprobs.
+[routes.local-auto]
+targets = ["qwen-3b", "qwen-7b"]
+min_confidence = 0.9
+
+[clients.web]
+key_env = "GATEWAY_KEY_WEB"
+daily_budget = 1.00
+
+[clients.batch]
+key_env = "GATEWAY_KEY_BATCH"
+daily_budget = 0.25
