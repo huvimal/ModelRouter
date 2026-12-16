@@ -55,10 +55,12 @@ targets = ["qwen-3b"]
 [routes.local-large]
 targets = ["qwen-7b"]
 
-# Keeps the first model's answer only if it is confident enough. Needs a provider that returns logprobs.
+# Keeps the first model's answer only if its token probabilities are high enough. Needs a provider that returns logprobs.
+# Measure before using this: see reports/cascade.md.
 [routes.local-auto]
 targets = ["qwen-3b", "qwen-7b"]
 min_confidence = 0.9
+# valid_answer = "refund|delivery|account|other"   # also escalate any other answer
 
 [clients.web]
 key_env = "GATEWAY_KEY_WEB"

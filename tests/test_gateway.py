@@ -59,7 +59,7 @@ class Providers:
 
 def gateway(providers, clients=(ME,), **settings):
     settings = {"timeout": 0.2, "deadline": 2, "backoff": 0.001, "retries": 1, "database": ":memory:"} | settings
-    routes = {"main": Route("main", (A, B)), "auto": Route("auto", (A, B), 0.9)}
+    routes = {"main": Route("main", (A, B)), "auto": Route("auto", (A, B), 0.9), "word": Route("word", (A, B), valid_answer="yes|no")}
     return Gateway(Config(routes, clients, **settings), httpx.AsyncClient(transport=httpx.MockTransport(providers)))
 
 
@@ -135,6 +135,13 @@ class EscalationTests(unittest.IsolatedAsyncioTestCase):
             answer, trace = await g.complete(ME, body(model="auto"))
             self.assertEqual((answer["choices"][0]["message"]["content"], trace.escalated), ("better", True))
             self.assertAlmostEqual(trace.cost, A.cost(100, 10) + B.cost(100, 10))
+
+    async def test_answer_in_the_wrong_form_goes_to_the_large_model(self):
+        for text, hosts in (("Yes", ["a"]), ("yes, because", ["a", "b"])):
+            p = Providers(a=lambda t=text: reply(t), b=lambda: reply("no"))
+            await gateway(p).complete(ME, body(model="word"))
+            self.assertEqual(p.hosts(), hosts)
+            self.assertNotIn("logprobs", p.seen[0][1])
 
     async def test_unsure_answer_is_kept_when_the_large_model_is_down(self):
         g = gateway(Providers(a=lambda: reply("small", logprob=-1.0), b=httpx.Response(503)))
@@ -308,7 +315,7 @@ class ConfigTests(unittest.TestCase):
                 "routes": {"r": {"targets": ["t"]}}, "clients": {"c": {"key_env": "GATEWAY_KEY_WEB", "daily_budget": 1}, "d": {"key_env": "GATEWAY_KEY_BATCH", "daily_budget": 1}}}
         parse(good, self.ENV)
         for bad, env in ((good, {}), (good, {"GATEWAY_KEY_WEB": "x", "GATEWAY_KEY_BATCH": "x"}), (good | {"routes": {"r": {"targets": ["nope"]}}}, self.ENV),
-                         (good | {"routes": {"r": {"targets": ["t"], "min_confidence": 0.9}}}, self.ENV), (good | {"settings": {"typo": 1}}, self.ENV)):
+                         (good | {"routes": {"r": {"targets": ["t"], "min_confidence": 0.9}}}, self.ENV), (good | {"routes": {"r": {"targets": ["t"], "valid_answer": "("}}}, self.ENV), (good | {"settings": {"typo": 1}}, self.ENV)):
             with self.assertRaises(ConfigError):
                 parse(bad, env)
 

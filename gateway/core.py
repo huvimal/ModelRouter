@@ -7,6 +7,7 @@ import hashlib
 import json
 import math
 import random
+import re
 import time
 from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
@@ -84,6 +85,15 @@ def confidence(answer: dict) -> float | None:
         return None
 
 
+def well_formed(answer: dict, pattern: str | None) -> bool:
+    if pattern is None:
+        return True
+    try:
+        return re.fullmatch(pattern, answer["choices"][0]["message"]["content"].strip(), re.I | re.S) is not None
+    except (KeyError, IndexError, TypeError, AttributeError):
+        return False
+
+
 def usage_of(answer: dict) -> tuple[int, int] | None:
     usage = answer.get("usage") if isinstance(answer, dict) else None
     if isinstance(usage, dict):
@@ -111,7 +121,7 @@ class Gateway:
     def reserve(self, client: Client, route: Route, body: dict) -> int:
         # An escalation pays for two answers. A fallback normally pays for one.
         costs = [self.estimate(t, body) for t in route.targets]
-        worst = costs[0] + costs[-1] if route.min_confidence is not None else max(costs)
+        worst = costs[0] + costs[-1] if route.escalates else max(costs)
         try:
             return self.ledger.reserve(client.name, route.name, worst, client.daily_budget)
         except BudgetExceeded:
@@ -236,7 +246,7 @@ class Gateway:
         row, status, tokens = self.reserve(client, route, body), "error", (0, 0)
         deadline = started + self.config.deadline
         try:
-            if route.min_confidence is None:
+            if not route.escalates:
                 target, answer = await self._first_success(route.targets, body, trace, deadline)
                 tokens = self._charge(target, body, answer, trace)
             else:
@@ -256,13 +266,15 @@ class Gateway:
                                ms=(time.monotonic() - started) * 1000, prompt_tokens=tokens[0], completion_tokens=tokens[1])
 
     async def _escalate(self, route: Route, body: dict, trace: Trace, deadline: float):
-        """Ask the first model. Keep its answer only if its own token probabilities are high enough."""
-        target, answer = await self._first_success(route.targets, {**body, "logprobs": True}, trace, deadline)
+        """Ask the first model. Keep its answer only if it has the right form and its token probabilities are high enough."""
+        first = {**body, "logprobs": True} if route.min_confidence is not None else body
+        target, answer = await self._first_success(route.targets, first, trace, deadline)
         tokens = self._charge(target, body, answer, trace)
         strong = route.targets[-1]
         if target is not strong:
             trace.confidence = confidence(answer)
-            if trace.confidence is None or trace.confidence < route.min_confidence:
+            unsure = route.min_confidence is not None and (trace.confidence is None or trace.confidence < route.min_confidence)
+            if unsure or not well_formed(answer, route.valid_answer):
                 try:
                     target, better = await self._first_success((strong,), body, trace, deadline)
                 except GatewayError:
@@ -286,8 +298,8 @@ class Gateway:
             self.ledger.settle(row, target=trace.target, status=status, attempts=sum(r != "skipped" for _, r in trace.attempts), cost=trace.cost,
                                ms=(time.monotonic() - started) * 1000, prompt_tokens=tokens[0], completion_tokens=tokens[1])
         try:
-            # A stream cannot be judged before it is sent, so a confidence route goes straight to its strong model.
-            targets = route.targets if route.min_confidence is None else route.targets[::-1]
+            # A stream cannot be judged before it is sent, so an escalating route goes straight to its strong model.
+            targets = route.targets[::-1] if route.escalates else route.targets
             target, (response, first, rest) = await self._first_success(targets, body, trace, started + self.config.deadline, stream=True)
         except GatewayError as error:
             settle(error.code)

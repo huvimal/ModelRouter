@@ -42,9 +42,9 @@ def label(text: str) -> str | None:
     return next((w for w in found if w in KINDS), None)
 
 
-def combine(rows, threshold):
-    """Accuracy, escalation rate and model seconds if answers below the threshold went to the large model."""
-    up = [r["confidence"] is None or r["confidence"] < threshold for r in rows]
+def combine(rows, threshold, check_label=False):
+    """Accuracy, escalation rate and model seconds if doubtful answers went to the large model."""
+    up = [r["confidence"] is None or r["confidence"] < threshold or (check_label and r["small"] is None) for r in rows]
     right = sum((r["large"] if u else r["small"]) == r["gold"] for r, u in zip(rows, up, strict=True))
     seconds = sum(r["small_s"] + (r["large_s"] if u else 0) for r, u in zip(rows, up, strict=True))
     return {"accuracy": right / len(rows), "escalated": sum(up) / len(rows), "seconds": seconds / len(rows)}
@@ -72,6 +72,9 @@ def report(dev, test, threshold, live=None) -> str:
     for t in (0.5, 0.7, 0.8, 0.9, 0.95, 0.99):
         r = combine(test, t)
         lines.append(f"| {t} | {r['accuracy']:.1%} | {r['escalated']:.0%} | {r['seconds']:.2f} s |")
+    r = combine(test, 0.0, check_label=True)
+    lines += ["", f"Escalating only answers that are not one of the {len(KINDS)} words, without using confidence: {r['accuracy']:.1%} accuracy, {r['escalated']:.0%} sent to the large model, {r['seconds']:.2f} s. "
+              "This rule was added after seeing these results."]
     if live:
         lines += ["", live]
     return "\n".join(lines)

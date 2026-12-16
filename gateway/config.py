@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -32,7 +33,13 @@ class Route:
     """What a client asks for by name. Targets are tried in order."""
     name: str
     targets: tuple[Target, ...]
-    min_confidence: float | None = None  # set: escalate to the last target when the first is unsure
+    # Either of these sends a doubtful first answer on to the last target.
+    min_confidence: float | None = None
+    valid_answer: str | None = None  # regular expression the whole answer must match
+
+    @property
+    def escalates(self) -> bool:
+        return self.min_confidence is not None or self.valid_answer is not None
 
 
 @dataclass(frozen=True)
@@ -70,7 +77,7 @@ def parse(raw: dict, env=os.environ) -> Config:
             variable = provider.get("api_key_env")
             targets[name] = Target(name, t["provider"], (env.get(provider.get("base_url_env", "")) or provider["base_url"]).rstrip("/"), t["model"],
                                    env.get(variable, "") if variable else "", float(t["input_price"]), float(t["output_price"]))
-        routes = {name: Route(name, tuple(targets[t] for t in r["targets"]), r.get("min_confidence")) for name, r in raw["routes"].items()}
+        routes = {name: Route(name, tuple(targets[t] for t in r["targets"]), r.get("min_confidence"), r.get("valid_answer")) for name, r in raw["routes"].items()}
         clients = []
         for name, c in raw["clients"].items():
             key = env.get(c["key_env"], "")
@@ -82,8 +89,12 @@ def parse(raw: dict, env=os.environ) -> Config:
     for route in routes.values():
         if not route.targets:
             raise ConfigError(f"Route {route.name} has no targets")
-        if route.min_confidence is not None and len(route.targets) < 2:
+        if route.escalates and len(route.targets) < 2:
             raise ConfigError(f"Route {route.name} needs a second target to escalate to")
+        try:
+            re.compile(route.valid_answer or "")
+        except (re.error, TypeError):
+            raise ConfigError(f"Route {route.name}: valid_answer is not a regular expression") from None
     if not clients:
         raise ConfigError("No client key is set. Set the variables named by key_env in gateway.toml.")
     if len({c.key_hash for c in clients}) < len(clients):
