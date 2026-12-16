@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ModelRouter</title>
+<style>
+:root{color-scheme:light dark;--line:light-dark(#dfe3e6,#33393d);--soft:light-dark(#5d676e,#9aa5ac);--bad:light-dark(#b3261e,#ff8a80);--bar:light-dark(#1f6f8b,#62b6d4)}
+body{font:16px/1.5 system-ui,sans-serif;max-width:960px;margin:40px auto;padding:0 20px;background:light-dark(#fff,#15191c);color:light-dark(#1b2125,#e6eaec)}
+h1{font-size:28px;margin:0}h2{font-size:18px;margin:36px 0 8px}p{color:var(--soft);margin:4px 0}
+.wrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{padding:10px 12px 10px 0;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}th{font-weight:600;color:var(--soft);font-size:14px}
+th:first-child,td:first-child,.left{text-align:left}.bad{color:var(--bad);font-weight:600}meter{width:110px;vertical-align:middle}
+</style>
+<h1>ModelRouter</h1><p id="note">Loading usage for today (UTC).</p>
+<h2>Models</h2><div class="wrap"><table><thead><tr><th>Target<th class="left">Circuit<th>Answered<th>Failed calls<th>Calls skipped<th>Mean time</thead><tbody id="t"></tbody></table></div>
+<h2>Clients</h2><div class="wrap"><table><thead><tr><th>Client<th>Requests<th>Answered<th>From cache<th>Retried or fell back<th>Spent<th>Budget used</thead><tbody id="c"></tbody></table></div>
+<script>
+const cell=(v,c)=>{const d=document.createElement('td');if(v instanceof Node)d.append(v);else d.textContent=v;if(c)d.className=c;return d}
+const fill=(id,rows)=>document.getElementById(id).replaceChildren(...rows.map(r=>{const t=document.createElement('tr');t.append(...r);return t}))
+async function load(){const n=document.getElementById('note');try{const s=await(await fetch('status')).json()
+fill('t',s.targets.map(t=>[cell(t.target),cell(t.state,'left'+(t.state=='closed'?'':' bad')),cell(t.answered),cell(t.failed),cell(t.skipped),cell(t.mean_ms==null?'–':Math.round(t.mean_ms)+' ms')]))
+fill('c',s.clients.map(c=>{const m=document.createElement('meter');m.max=c.budget||1;m.value=c.cost;m.title=(100*c.cost/(c.budget||1)).toFixed(1)+'%'
+return[cell(c.client),cell(c.requests),cell(c.ok),cell(c.cached),cell(c.more_than_one_call),cell('$'+c.cost.toFixed(5)),cell(m)]}))
+n.textContent='Usage for today (UTC). Refreshes every two seconds.'}catch{n.textContent='The gateway is not answering. Trying again.'}}
+load();setInterval(load,2000)
+</script></html>

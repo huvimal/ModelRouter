@@ -1,0 +1,57 @@
+name: checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, labeled]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12", cache: pip, cache-dependency-path: "requirements*.txt"}
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: python -m unittest discover -s tests -v
+      - run: python -m gateway.simulate | tee -a "$GITHUB_STEP_SUMMARY"
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: docker build -t modelrouter .
+      - name: Container starts, checks keys and lists its routes
+        run: |
+          docker run -d -p 127.0.0.1:8505:8505 -e GATEWAY_KEY_WEB=ci-key modelrouter
+          for i in $(seq 30); do curl -fs http://127.0.0.1:8505/health && break || sleep 1; done
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8505/v1/models)" = 401
+          curl -fs -H 'Authorization: Bearer ci-key' http://127.0.0.1:8505/v1/models | grep -q local-auto
+  # Compares two open models and escalation between them. Add the label "benchmark-llm" to run it.
+  cascade:
+    if: github.event.action == 'labeled' && github.event.label.name == 'benchmark-llm'
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    env: {GATEWAY_KEY_BATCH: ci-batch}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.12"}
+      - run: pip install -r requirements.txt datasets
+      - name: Start Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          sudo systemctl stop ollama || true
+          nohup ollama serve > ollama.log 2>&1 &
+          for i in $(seq 60); do curl -fs http://127.0.0.1:11434/api/version && break || sleep 1; done
+          ollama pull qwen2.5:3b
+          ollama pull qwen2.5:7b
+      - name: Start the gateway with longer limits for a CPU-only machine
+        run: |
+          sed -i 's/^timeout = .*/timeout = 280/; s/^deadline = .*/deadline = 590/' gateway.toml
+          nohup uvicorn gateway.app:app --host 127.0.0.1 --port 8505 > gateway.log 2>&1 &
+          for i in $(seq 30); do curl -fs http://127.0.0.1:8505/health && break || sleep 1; done
+      - run: python -m gateway.cascade_eval
+      - if: always()
+        run: grep -v " 200 OK" gateway.log | tail -50
